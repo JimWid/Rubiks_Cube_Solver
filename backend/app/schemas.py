@@ -13,4 +13,4 @@ class DetectionResponse(BaseModel):
     state_id: str
 
 class SolveResponse(BaseModel):
-    move: str
+    solution: str

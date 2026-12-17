@@ -5,10 +5,15 @@ import { Tensor } from 'onnxruntime-web';
 import ops from 'ndarray-ops';
 import ObjectDetectionCamera from './videoDetector';
 import { round } from 'lodash';
-import { useState } from 'react';
-import { useEffect } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createModel } from './runModel';
-import { generateKociembaString } from '../lib/colors';
+import {
+  ColorGrid,
+  drawColorGrid,
+  generateKociembaString,
+  KOCIEMBA_FACE_ORDER,
+} from '../lib/colors';
+import { postDetection, postSolve } from '../lib/api';
 
 const RES_TO_MODEL: [number[], string][] = [
   [[256, 256], 'yolo11n.onnx']];
@@ -30,6 +35,16 @@ const Yolo = (props: any) => {
     B: [],
   });
   const [currentFace, setCurrentFace] = useState<'U'|'R'|'F'|'D'|'L'|'B'>('U');
+  const scannedFacesRef = useRef<Record<string, string[]>>(scannedFaces);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const [sessionId] = useState<string>(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `session-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
+  const [solution, setSolution] = useState<string>('');
+  const [solveError, setSolveError] = useState<string>('');
+  const [isSolving, setIsSolving] = useState<boolean>(false);
 
   useEffect(() => {
     const getSession = async () => {
@@ -167,21 +182,125 @@ const Yolo = (props: any) => {
     tensor: Tensor,
     inferenceTime: number,
     ctx: CanvasRenderingContext2D,
-    modelName: string
+    modelName: string,
+    sourceCtx?: CanvasRenderingContext2D
   ) => {
-    if (modelName in postprocessMap) {
-      console.log('Using postprocess for', modelName);
-      // Run postprocess (it may return detections but this component doesn't store them)
-      try {
-        await postprocessMap[modelName](ctx, modelResolution, tensor, conf2color);
-      } catch (e) {
-        console.error('postprocess error', e);
+    if (!(modelName in postprocessMap)) return null;
+
+    console.log('Using postprocess for', modelName);
+    try {
+      const detections = await postprocessMap[modelName](
+        ctx,
+        modelResolution,
+        tensor,
+        conf2color
+      );
+
+      if (!Array.isArray(detections) || detections.length === 0) {
+        return null;
       }
+
+      // Use the highest-confidence cube detection (same as old_version/main.py).
+      const best = detections.reduce((a, b) =>
+        b.confidence > a.confidence ? b : a
+      );
+      const boxWidth = best.x1 - best.x0;
+      const boxHeight = best.y1 - best.y0;
+
+      // Sample sticker colors from the untouched frame snapshot so the
+      // bounding box/grid overlay does not affect the recognized colors.
+      const colors = await ColorGrid(
+        sourceCtx ?? ctx,
+        best.x0,
+        best.y0,
+        boxWidth,
+        boxHeight
+      );
+      drawColorGrid(ctx, best.x0, best.y0, boxWidth, boxHeight, colors);
+
+      return { colors, box: best };
+    } catch (e) {
+      console.error('postprocess error', e);
+      return null;
     }
   };
 
+  const clearScans = () => {
+    const empty = { U: [], R: [], F: [], D: [], L: [], B: [] };
+    scannedFacesRef.current = empty;
+    setScannedFaces(empty);
+    setSolution('');
+    setSolveError('');
+  };
+
   const onFaceScanned = (face: 'U'|'R'|'F'|'D'|'L'|'B', colors: string[]) => {
-    setScannedFaces((prev) => ({ ...prev, [face]: colors }));
+    const next = { ...scannedFacesRef.current, [face]: colors };
+    scannedFacesRef.current = next;
+    setScannedFaces(next);
+    setSolution('');
+    setSolveError('');
+
+    // Persist each scanned face to the backend in order; solving will still
+    // work if the backend is not reachable during scanning.
+    saveQueueRef.current = saveQueueRef.current
+      .catch(() => {})
+      .then(() => postDetection(sessionId, next).then(() => undefined))
+      .catch((err) => {
+        console.warn('Could not save cube state to backend:', err);
+      });
+  };
+
+  const allFacesScanned = KOCIEMBA_FACE_ORDER.every((face) => {
+    const faceColors = scannedFaces[face];
+    return (
+      Array.isArray(faceColors) &&
+      faceColors.length === 9 &&
+      faceColors.every((color) => color && color !== 'unknown')
+    );
+  });
+
+  const kociembaString = useMemo(() => {
+    if (!allFacesScanned) return '';
+    try {
+      return generateKociembaString(scannedFaces);
+    } catch (e) {
+      return `Error: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }, [allFacesScanned, scannedFaces]);
+
+  const handleSolve = async () => {
+    setSolveError('');
+    setSolution('');
+
+    if (!allFacesScanned) {
+      setSolveError('Scan all 6 faces before solving.');
+      return;
+    }
+
+    try {
+      const kociemba = generateKociembaString(scannedFaces);
+      if (kociemba.startsWith('Error')) {
+        setSolveError(kociemba);
+        return;
+      }
+    } catch (e) {
+      setSolveError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+
+    setIsSolving(true);
+    try {
+      // Wait for queued saves, then ensure the backend has the latest
+      // complete cube state before solving.
+      await saveQueueRef.current;
+      await postDetection(sessionId, scannedFaces);
+      const result = await postSolve(sessionId);
+      setSolution(result.solution ?? '');
+    } catch (e) {
+      setSolveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setIsSolving(false);
+    }
   };
 
   return (
@@ -197,10 +316,15 @@ const Yolo = (props: any) => {
         currentModelResolution={modelResolution}
         currentFace={currentFace}
         setCurrentFace={setCurrentFace}
-        onClearScans={() => setScannedFaces({ U: [], R: [], F: [], D: [], L: [], B: [] })}
+        onClearScans={clearScans}
         onFaceScanned={onFaceScanned}
         scannedFaces={scannedFaces}
         modelName={modelName}
+        kociembaString={kociembaString}
+        solution={solution}
+        solveError={solveError}
+        isSolving={isSolving}
+        onSolve={handleSolve}
       />
     </div>
   );

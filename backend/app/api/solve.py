@@ -25,6 +25,6 @@ async def detect(session_id: str, db: Session = Depends(get_db)):
     try:
         solution = solve_cube(last.face_state)
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Solver ErrorL {e}")
+        raise HTTPException(status_code=400, detail=f"Solver Error: {e}")
     
     return SolveResponse(solution=solution)

@@ -117,14 +117,25 @@ function median(arr: number[]) {
   return sorted[mid];
 }
 
-export async function ColorGrid(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, w: number, h: number,
-  rows = 3, cols = 3
-) {
-  const colors: string[] = [];
+export type StickerRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
-  // Calculate padding and sticker
+// Mirrors the ROI calculation from old_version/main.py:
+// pad the box by 10% (split over 3 stickers) to avoid black sticker borders.
+export function getStickerRects(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rows = 3,
+  cols = 3
+): StickerRect[] {
+  const rects: StickerRect[] = [];
+
   const paddingX = Math.floor((w * 0.1) / 3);
   const paddingY = Math.floor((h * 0.1) / 3);
 
@@ -135,45 +146,103 @@ export async function ColorGrid(
     for (let c = 0; c < cols; c++) {
       const sx = Math.round(x + c * (stickerW + 2 * paddingX) + paddingX);
       const sy = Math.round(y + r * (stickerH + 2 * paddingY) + paddingY);
-      const sw = Math.max(1, stickerW);
-      const sh = Math.max(1, stickerH);
+      rects.push({
+        x: sx,
+        y: sy,
+        width: Math.max(1, stickerW),
+        height: Math.max(1, stickerH),
+      });
+    }
+  }
 
-      // Clip to canvas bounds
-      const sxClipped = Math.max(0, Math.min(ctx.canvas.width - 1, sx));
-      const syClipped = Math.max(0, Math.min(ctx.canvas.height - 1, sy));
-      const swClipped = Math.max(1, Math.min(ctx.canvas.width - sxClipped, sw));
-      const shClipped = Math.max(1, Math.min(ctx.canvas.height - syClipped, sh));
+  return rects;
+}
 
-      try {
-        const img = ctx.getImageData(sxClipped, syClipped, swClipped, shClipped);
-        const hs: number[] = [];
-        const ss: number[] = [];
-        const vs: number[] = [];
+export async function ColorGrid(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, w: number, h: number,
+  rows = 3, cols = 3
+) {
+  const colors: string[] = [];
+  const rects = getStickerRects(x, y, w, h, rows, cols);
 
-        for (let i = 0; i < img.data.length; i += 4) {
-          const r = img.data[i];
-          const g = img.data[i + 1];
-          const b = img.data[i + 2];
-          const [hh, ssVal, vv] = rgbToHsv(r, g, b);
-          hs.push(hh);
-          ss.push(ssVal);
-          vs.push(vv);
-        }
+  for (let i = 0; i < rects.length; i++) {
+    const { x: sx, y: sy, width: sw, height: sh } = rects[i];
+    const r = Math.floor(i / cols);
+    const c = i % cols;
 
-        const mh = median(hs);
-        const ms = median(ss);
-        const mv = median(vs);
-        colors.push(getColorName(mh, ms, mv) || 'unknown');
-      } catch (e) {
-        // Fallback: sample center pixel
-        const cx = Math.round(x + (c + 0.5) * (w / cols));
-        const cy = Math.round(y + (r + 0.5) * (h / rows));
-        const px = ctx.getImageData(cx, cy, 1, 1);
-        const [hh, ssVal, vv] = rgbToHsv(px.data[0], px.data[1], px.data[2]);
-        colors.push(getColorName(hh, ssVal, vv) || 'unknown');
+    // Clip to canvas bounds
+    const sxClipped = Math.max(0, Math.min(ctx.canvas.width - 1, sx));
+    const syClipped = Math.max(0, Math.min(ctx.canvas.height - 1, sy));
+    const swClipped = Math.max(1, Math.min(ctx.canvas.width - sxClipped, sw));
+    const shClipped = Math.max(1, Math.min(ctx.canvas.height - syClipped, sh));
+
+    try {
+      const img = ctx.getImageData(sxClipped, syClipped, swClipped, shClipped);
+      const hs: number[] = [];
+      const ss: number[] = [];
+      const vs: number[] = [];
+
+      for (let j = 0; j < img.data.length; j += 4) {
+        const red = img.data[j];
+        const green = img.data[j + 1];
+        const blue = img.data[j + 2];
+        const [hh, ssVal, vv] = rgbToHsv(red, green, blue);
+        hs.push(hh);
+        ss.push(ssVal);
+        vs.push(vv);
       }
+
+      const mh = median(hs);
+      const ms = median(ss);
+      const mv = median(vs);
+      colors.push(getColorName(mh, ms, mv) || 'unknown');
+    } catch (e) {
+      // Fallback: sample center pixel
+      const cx = Math.round(x + (c + 0.5) * (w / cols));
+      const cy = Math.round(y + (r + 0.5) * (h / rows));
+      const px = ctx.getImageData(cx, cy, 1, 1);
+      const [hh, ssVal, vv] = rgbToHsv(px.data[0], px.data[1], px.data[2]);
+      colors.push(getColorName(hh, ssVal, vv) || 'unknown');
     }
   }
 
   return colors;
+}
+
+// Draws the 3x3 sticker grid and the recognized color initial on the overlay canvas.
+export function drawColorGrid(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  colors: string[],
+  rows = 3,
+  cols = 3
+) {
+  const rects = getStickerRects(x, y, w, h, rows, cols);
+
+  ctx.save();
+  for (let i = 0; i < rects.length; i++) {
+    const { x: sx, y: sy, width: sw, height: sh } = rects[i];
+
+    // Clip to canvas bounds
+    const sxClipped = Math.max(0, Math.min(ctx.canvas.width - 1, sx));
+    const syClipped = Math.max(0, Math.min(ctx.canvas.height - 1, sy));
+    const swClipped = Math.max(1, Math.min(ctx.canvas.width - sxClipped, sw));
+    const shClipped = Math.max(1, Math.min(ctx.canvas.height - syClipped, sh));
+
+    ctx.strokeStyle = 'rgb(0, 0, 255)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sxClipped + 0.5, syClipped + 0.5, swClipped - 1, shClipped - 1);
+
+    const colorName = colors[i];
+    if (colorName && colorName !== 'unknown') {
+      ctx.font = 'bold 16px Arial';
+      ctx.fillStyle = colorName === 'white' || colorName === 'yellow' ? '#000000' : '#ffffff';
+      ctx.fillText(colorName[0].toUpperCase(), sxClipped + 5, syClipped + 20);
+    }
+  }
+  ctx.restore();
 }
