@@ -431,11 +431,11 @@ const ObjectDetectionCamera = (props: {
           <span className="w-full whitespace-pre-wrap break-all">
             Kociemba String: {props.kociembaString || ''}
           </span>
-          <span className="w-full whitespace-pre-wrap break-words">
+          <span className="w-full whitespace-pre-wrap wrap-break-words">
             Steps To Follow: {props.solution || ''}
           </span>
           {props.solveError && (
-            <span className="w-full text-red-600 break-words">
+            <span className="w-full text-red-600 wrap-break-words">
               {props.solveError}
             </span>
           )}

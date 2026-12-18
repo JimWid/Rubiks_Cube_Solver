@@ -1,5 +1,5 @@
 // lib/api.js
-const API_ROOT = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_ROOT = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 
 async function parseResponse(res, action) {
   if (!res.ok) {
@@ -15,33 +15,11 @@ async function parseResponse(res, action) {
   return res.json();
 }
 
-export async function postDetection(sessionId, faceState) {
-  const res = await fetch(`${API_ROOT}/api/detections`, {
+export async function postSolve(faceState) {
+  const res = await fetch(`${API_ROOT}/api/solve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      session_id: sessionId,
-      face_state: faceState,
-    }),
-  });
-  return parseResponse(res, "Saving cube state");
-}
-
-export async function getState(sessionId) {
-  const res = await fetch(`${API_ROOT}/api/state/${sessionId}`);
-  return parseResponse(res, "Loading cube state");
-}
-
-export async function postSolve(sessionId) {
-  const res = await fetch(`${API_ROOT}/api/solve/${sessionId}`, {
-    method: "POST",
+    body: JSON.stringify({ face_state: faceState }),
   });
   return parseResponse(res, "Solving cube");
-}
-
-export async function clearSession(sessionId) {
-  const res = await fetch(`${API_ROOT}/api/state/${sessionId}`, {
-    method: "DELETE",
-  });
-  return parseResponse(res, "Clearing session");
 }

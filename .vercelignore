@@ -1,0 +1,6 @@
+backend/app/twophase/
+backend/app/best.pt
+backend/app/cube.db
+backend/venv/
+**/__pycache__/
+**/*.pyc
