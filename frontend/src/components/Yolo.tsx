@@ -13,7 +13,9 @@ import {
   generateKociembaString,
   KOCIEMBA_FACE_ORDER,
 } from '../lib/colors';
-import { postDetection, postSolve } from '../lib/api';
+import { postSolve } from '../lib/api';
+import { FACE_COLORS } from '../lib/cubeModel';
+import { focusCubeFace, updateCubePreview } from '../lib/cubePreviewStore';
 
 const RES_TO_MODEL: [number[], string][] = [
   [[256, 256], 'yolo11n.onnx']];
@@ -36,15 +38,18 @@ const Yolo = (props: any) => {
   });
   const [currentFace, setCurrentFace] = useState<'U'|'R'|'F'|'D'|'L'|'B'>('U');
   const scannedFacesRef = useRef<Record<string, string[]>>(scannedFaces);
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const [sessionId] = useState<string>(() =>
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `session-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  );
   const [solution, setSolution] = useState<string>('');
   const [solveError, setSolveError] = useState<string>('');
   const [isSolving, setIsSolving] = useState<boolean>(false);
+
+  useEffect(() => {
+    updateCubePreview({ scannedFaces, solution });
+  }, [scannedFaces, solution]);
+
+  const handleFaceFocus = (face: 'U' | 'R' | 'F' | 'D' | 'L' | 'B') => {
+    setCurrentFace(face);
+    focusCubeFace(face);
+  };
 
   useEffect(() => {
     const getSession = async () => {
@@ -234,20 +239,13 @@ const Yolo = (props: any) => {
   };
 
   const onFaceScanned = (face: 'U'|'R'|'F'|'D'|'L'|'B', colors: string[]) => {
-    const next = { ...scannedFacesRef.current, [face]: colors };
+    const normalizedColors = colors.slice();
+    normalizedColors[4] = FACE_COLORS[face];
+    const next = { ...scannedFacesRef.current, [face]: normalizedColors };
     scannedFacesRef.current = next;
     setScannedFaces(next);
     setSolution('');
     setSolveError('');
-
-    // Persist each scanned face to the backend in order; solving will still
-    // work if the backend is not reachable during scanning.
-    saveQueueRef.current = saveQueueRef.current
-      .catch(() => {})
-      .then(() => postDetection(sessionId, next).then(() => undefined))
-      .catch((err) => {
-        console.warn('Could not save cube state to backend:', err);
-      });
   };
 
   const allFacesScanned = KOCIEMBA_FACE_ORDER.every((face) => {
@@ -290,11 +288,7 @@ const Yolo = (props: any) => {
 
     setIsSolving(true);
     try {
-      // Wait for queued saves, then ensure the backend has the latest
-      // complete cube state before solving.
-      await saveQueueRef.current;
-      await postDetection(sessionId, scannedFaces);
-      const result = await postSolve(sessionId);
+      const result = await postSolve(scannedFaces);
       setSolution(result.solution ?? '');
     } catch (e) {
       setSolveError(e instanceof Error ? e.message : String(e));
@@ -315,7 +309,7 @@ const Yolo = (props: any) => {
         changeCurrentModelResolution={changeModelResolution}
         currentModelResolution={modelResolution}
         currentFace={currentFace}
-        setCurrentFace={setCurrentFace}
+        setCurrentFace={handleFaceFocus}
         onClearScans={clearScans}
         onFaceScanned={onFaceScanned}
         scannedFaces={scannedFaces}

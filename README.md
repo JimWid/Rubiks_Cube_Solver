@@ -7,16 +7,13 @@ The project is designed as a production-style ML system, combining frontend infe
 - Real-time Rubik’s Cube detection using webcam input.
 - Model YOLOv11n.onnx object detection running fully in the browser.
 - ONNX Runtime Web for fast client-side inference.
-- Webcame draws bounding boxes, and displays confidence + FPS.
+- Webcam draws bounding boxes, and displays confidence + FPS.
 - Can either do **live detection** or **take a pic of the frame** to detect.
-- Deployed frontend using Vercel
-
-## What is to come!
-- Cube state extraction (face colors → cube notation)
-- FastAPI backend for solving logic
-- Two-Phase Solver for optimal cube solutions
-- Dockerized backend deployment
-- Frontend ↔ Backend API integration
+- Cube state extraction from sticker colors (face colors → Kociemba notation).
+- FastAPI backend with a stateless solve endpoint.
+- Kociemba two-phase solver for cube solutions.
+- Frontend ↔ Backend API integration.
+- Frontend and backend deployed together with Vercel Services.
 
 ## Architecture
 ```
@@ -32,9 +29,12 @@ Frontend / src
  └── lib/
       └── api.js             # Api handleling
 
-Backend                      # Still not in use
+Backend
  ├── app/
- ├── Dockerfile
+ │    ├── api/solve.py        # Stateless POST /api/solve
+ │    ├── solver.py           # Kociemba string + solver
+ │    ├── main.py             # FastAPI app
+ │    └── schemas.py
  └── requirements.txt
 
 old_version                  # This is the older version already with Detection + Solver but only on Python.
@@ -56,6 +56,27 @@ You can try it right here!
 ### Live Site:
 [rubiks-cube-solver.vercel.app](http://rubiks-cube-solver-xi.vercel.app/)
 
+## Local Development
+### Backend
+```bash
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload --port 8001
+```
+
+### Backend with Docker
+```bash
+docker build -t rubiks-cube-solver-backend backend
+docker run --rm -p 8001:8001 rubiks-cube-solver-backend
+```
+
+### Frontend
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
 ## Tech Stack:
 ### Frontend
 - Next.js
@@ -65,8 +86,8 @@ You can try it right here!
 ### Backend
 - FastAPI
 - Python
-- Two-Phase Rubik’s Cube Solver
-- Docker
+- Kociemba two-phase solver
+- Vercel Services
 
 ## Acknowledgements and Credits
 The frontend develepment and logic from this project was highly inspired and took reference from an existing open-source work in the computer vision and object detection community!
