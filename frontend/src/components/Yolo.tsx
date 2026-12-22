@@ -14,6 +14,7 @@ import {
   KOCIEMBA_FACE_ORDER,
 } from '../lib/colors';
 import { postSolve } from '../lib/api';
+import { updateCubePreview } from '../lib/cubePreviewStore';
 
 const RES_TO_MODEL: [number[], string][] = [
   [[256, 256], 'yolo11n.onnx']];
@@ -39,6 +40,10 @@ const Yolo = (props: any) => {
   const [solution, setSolution] = useState<string>('');
   const [solveError, setSolveError] = useState<string>('');
   const [isSolving, setIsSolving] = useState<boolean>(false);
+
+  useEffect(() => {
+    updateCubePreview({ scannedFaces, currentFace, solution });
+  }, [scannedFaces, currentFace, solution]);
 
   useEffect(() => {
     const getSession = async () => {

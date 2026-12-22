@@ -4,6 +4,7 @@ import Webcam from 'react-webcam';
 import { useRef, useState, useEffect} from 'react';
 import { LoadModel } from './runModel';
 import { InferenceSession, Tensor } from 'onnxruntime-web';
+import { updateCubePreview } from '../lib/cubePreviewStore';
 
 type Face = 'U' | 'R' | 'F' | 'D' | 'L' | 'B';
 
@@ -136,23 +137,40 @@ const ObjectDetectionCamera = (props: {
     return result;
   };
 
+  const stopLiveDetection = () => {
+    liveDetection.current = false;
+    updateCubePreview({ isLiveDetecting: false, liveColors: null });
+  };
+
   const runLiveDetection = async () => {
     if (liveDetection.current) {
-      liveDetection.current = false;
+      stopLiveDetection();
       return;
     }
     liveDetection.current = true;
     latestDetection.current = null;
+    updateCubePreview({ isLiveDetecting: true, liveColors: null });
     while (liveDetection.current) {
       const startTime = Date.now();
       const ctx = capture();
-      if (!ctx) return;
-      await runModel(ctx);
+      if (!ctx) {
+        stopLiveDetection();
+        return;
+      }
+      const result = await runModel(ctx);
+      if (!liveDetection.current) break;
+      updateCubePreview({
+        liveColors:
+          result && Array.isArray(result.colors) && result.colors.length > 0
+            ? result.colors
+            : null,
+      });
       setTotalTime(Date.now() - startTime);
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve())
       );
     }
+    updateCubePreview({ isLiveDetecting: false, liveColors: null });
   };
 
   const processImage = async () => {
@@ -191,6 +209,7 @@ const ObjectDetectionCamera = (props: {
     latestDetection.current = null;
     setLastCaptureColors(null);
     setScanStatus('');
+    updateCubePreview({ isLiveDetecting: false, liveColors: null });
     props.onClearScans?.();
   };
 
@@ -277,7 +296,7 @@ const ObjectDetectionCamera = (props: {
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        liveDetection.current = false;
+        stopLiveDetection();
       }
       // set SSR to true to prevent webcam from loading when tab is not active
       setSSR(document.hidden);
@@ -334,7 +353,7 @@ const ObjectDetectionCamera = (props: {
           <div className="flex items-center justify-center gap-1">
             <button
               onClick={async () => {
-                liveDetection.current = false;
+                stopLiveDetection();
                 const startTime = Date.now();
                 await processImage();
                 setTotalTime(Date.now() - startTime);
@@ -344,12 +363,8 @@ const ObjectDetectionCamera = (props: {
               Capture Photo
             </button>
             <button
-              onClick={async () => {
-                if (liveDetection.current) {
-                  liveDetection.current = false;
-                } else {
-                  runLiveDetection();
-                }
+              onClick={() => {
+                runLiveDetection();
               }}
               className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200"
             >
@@ -385,7 +400,7 @@ const ObjectDetectionCamera = (props: {
       {/* RIGHT COLUMN */}
       <div className="flex flex-col p-5 w-full">
         <p className="text-xs text-gray-600 mb-2">
-          Clikc Capture Photo or Live Detection.
+          Click Capture Photo or Live Detection.
         </p>
         <p className="text-xs text-gray-600 mb-2">
           Click face buttom or keyboard with face letter to store it.

@@ -1,4 +1,5 @@
 import Yolo from "../components/Yolo";
+import CubePreview from "../components/CubePreview";
 
 export default function Home() {
   return (
@@ -33,13 +34,12 @@ export default function Home() {
               Start with Green facing the camera, then follow these steps:
             </p>
             <ol className="list-decimal space-y-1 pl-5">
-              <li>Tilt the cube down to scan White (U).</li>
-              <li>Bring the cube back up so Green faces the camera again.</li>
-              <li>Turn the cube right to scan Red (R).</li>
-              <li>Turn right again to scan Blue (B).</li>
+              <li>Have Green on front and tilt up to scan White (U).</li>
+              <li>Bring down to Green and turn right to scan Red (R).</li>
+              <li>Turn right again to scan Blue (B). </li>
               <li>Turn right again to scan Orange (L).</li>
-              <li>Turn right once more to scan Green (F).</li>
-              <li>Keep Green in front, then tilt up to scan Yellow (D).</li>
+              <li>Turn right again to scan Green (F).</li>
+              <li>Tilt down to scan Yellow (D).</li>
             </ol>
           </div>
 
@@ -77,6 +77,8 @@ export default function Home() {
         <footer className="mt-50 text-gray-500">
           Created By @JimWid
         </footer>
+
+        <CubePreview />
       </main>
     </>
   );
