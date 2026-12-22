@@ -1,0 +1,11 @@
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+app/twophase/
+app/best.pt
+app/cube.db
+app/db/cube.db
+app/model/best.pt
+.git/

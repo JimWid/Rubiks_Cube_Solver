@@ -1,5 +1,6 @@
-# Ignore environment variables file
+# Ignore virtual environments
 backend/venv/
+backend/.venv/
 
 # Ignore Python bytecode directories
 __pycache__/

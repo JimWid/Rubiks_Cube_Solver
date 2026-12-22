@@ -1,6 +1,9 @@
 backend/app/twophase/
 backend/app/best.pt
 backend/app/cube.db
+backend/app/db/cube.db
+backend/app/model/best.pt
 backend/venv/
+backend/.venv/
 **/__pycache__/
 **/*.pyc

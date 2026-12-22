@@ -56,6 +56,27 @@ You can try it right here!
 ### Live Site:
 [rubiks-cube-solver.vercel.app](http://rubiks-cube-solver-xi.vercel.app/)
 
+## Local Development
+### Backend
+```bash
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload --port 8001
+```
+
+### Backend with Docker
+```bash
+docker build -t rubiks-cube-solver-backend backend
+docker run --rm -p 8001:8001 rubiks-cube-solver-backend
+```
+
+### Frontend
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
 ## Tech Stack:
 ### Frontend
 - Next.js
