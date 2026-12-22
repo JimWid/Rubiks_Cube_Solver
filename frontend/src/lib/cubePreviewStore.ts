@@ -3,9 +3,15 @@
 import { useSyncExternalStore } from 'react';
 import type { Face } from './cubeModel';
 
+export type FaceFocusRequest = {
+  face: Face;
+  id: number;
+};
+
 export type CubePreviewSnapshot = {
   scannedFaces: Record<string, string[]>;
   currentFace: Face;
+  focusRequest: FaceFocusRequest | null;
   liveColors: string[] | null;
   isLiveDetecting: boolean;
   solution: string;
@@ -14,12 +20,14 @@ export type CubePreviewSnapshot = {
 const initialSnapshot: CubePreviewSnapshot = {
   scannedFaces: { U: [], R: [], F: [], D: [], L: [], B: [] },
   currentFace: 'U',
+  focusRequest: null,
   liveColors: null,
   isLiveDetecting: false,
   solution: '',
 };
 
 let snapshot = initialSnapshot;
+let focusRequestId = 0;
 const listeners = new Set<() => void>();
 
 function arraysEqual(a: string[] | null, b: string[] | null) {
@@ -40,6 +48,16 @@ export function updateCubePreview(patch: Partial<CubePreviewSnapshot>) {
   if (!changed) return;
 
   snapshot = { ...snapshot, ...patch };
+  listeners.forEach((listener) => listener());
+}
+
+export function focusCubeFace(face: Face) {
+  focusRequestId += 1;
+  snapshot = {
+    ...snapshot,
+    currentFace: face,
+    focusRequest: { face, id: focusRequestId },
+  };
   listeners.forEach((listener) => listener());
 }
 

@@ -4,6 +4,7 @@ import Webcam from 'react-webcam';
 import { useRef, useState, useEffect} from 'react';
 import { LoadModel } from './runModel';
 import { InferenceSession, Tensor } from 'onnxruntime-web';
+import CubePreview from './CubePreview';
 import { updateCubePreview } from '../lib/cubePreviewStore';
 
 type Face = 'U' | 'R' | 'F' | 'D' | 'L' | 'B';
@@ -44,10 +45,10 @@ const ObjectDetectionCamera = (props: {
   onSolve?: () => void;
 }) => {
 
-  const [inferenceTime, setInferenceTime] = useState<number>(0);
-  const [totalTime, setTotalTime] = useState<number>(0);
   const [scanStatus, setScanStatus] = useState<string>('');
+  const [previewHeight, setPreviewHeight] = useState<number>(300);
   const webcamRef = useRef<Webcam>(null);
+  const webcamContainerRef = useRef<HTMLDivElement>(null);
   const videoCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveDetection = useRef<boolean>(false);
   const latestDetection = useRef<{ colors: string[] } | null>(null);
@@ -68,6 +69,45 @@ const ObjectDetectionCamera = (props: {
     setModelResolution(props.currentModelResolution);
   }, [props.currentModelResolution]);
 
+  const drawVideoFrame = (
+    context: CanvasRenderingContext2D,
+    video: HTMLVideoElement,
+    canvasWidth: number,
+    canvasHeight: number
+  ) => {
+    const videoWidth = video.videoWidth;
+    const videoHeight = video.videoHeight;
+    if (!videoWidth || !videoHeight) return;
+
+    // Match the CSS object-cover crop so canvas overlays stay aligned.
+    const canvasAspect = canvasWidth / canvasHeight;
+    const videoAspect = videoWidth / videoHeight;
+    let sourceX = 0;
+    let sourceY = 0;
+    let sourceWidth = videoWidth;
+    let sourceHeight = videoHeight;
+
+    if (videoAspect > canvasAspect) {
+      sourceWidth = videoHeight * canvasAspect;
+      sourceX = (videoWidth - sourceWidth) / 2;
+    } else if (videoAspect < canvasAspect) {
+      sourceHeight = videoWidth / canvasAspect;
+      sourceY = (videoHeight - sourceHeight) / 2;
+    }
+
+    context.drawImage(
+      video,
+      sourceX,
+      sourceY,
+      sourceWidth,
+      sourceHeight,
+      0,
+      0,
+      canvasWidth,
+      canvasHeight
+    );
+  };
+
   const capture = () => {
     const canvas = videoCanvasRef.current!;
     const context = canvas.getContext('2d', {
@@ -78,13 +118,10 @@ const ObjectDetectionCamera = (props: {
       context.setTransform(-1, 0, 0, 1, canvas.width, 0);
     }
 
-    context.drawImage(
-      webcamRef.current!.video!,
-      0,
-      0,
-      canvas.width,
-      canvas.height
-    );
+    const video = webcamRef.current?.video;
+    if (video) {
+      drawVideoFrame(context, video, canvas.width, canvas.height);
+    }
 
     if (facingMode === 'user') {
       context.setTransform(1, 0, 0, 1, 0, 0);
@@ -133,7 +170,6 @@ const ObjectDetectionCamera = (props: {
       result && Array.isArray(result.colors) && result.colors.length > 0
         ? { colors: result.colors }
         : null;
-    setInferenceTime(inferenceTime);
     return result;
   };
 
@@ -151,7 +187,6 @@ const ObjectDetectionCamera = (props: {
     latestDetection.current = null;
     updateCubePreview({ isLiveDetecting: true, liveColors: null });
     while (liveDetection.current) {
-      const startTime = Date.now();
       const ctx = capture();
       if (!ctx) {
         stopLiveDetection();
@@ -165,7 +200,6 @@ const ObjectDetectionCamera = (props: {
             ? result.colors
             : null,
       });
-      setTotalTime(Date.now() - startTime);
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve())
       );
@@ -282,15 +316,38 @@ const ObjectDetectionCamera = (props: {
   const [SSR, setSSR] = useState<boolean>(true);
 
   const setWebcamCanvasOverlaySize = () => {
-    const element = webcamRef.current!.video!;
+    const element = webcamRef.current?.video;
     if (!element) return;
     const w = element.offsetWidth;
     const h = element.offsetHeight;
     const cv = videoCanvasRef.current;
-    if (!cv) return;
+    if (!cv || w <= 0 || h <= 0) return;
     cv.width = w;
     cv.height = h;
   };
+
+  useEffect(() => {
+    window.addEventListener('resize', setWebcamCanvasOverlaySize);
+    return () =>
+      window.removeEventListener('resize', setWebcamCanvasOverlaySize);
+  }, []);
+
+  // Keep the cube preview the exact same size as the video + buttons panel.
+  useEffect(() => {
+    if (SSR) return;
+    const element = webcamContainerRef.current;
+    if (!element) return;
+
+    const updatePreviewHeight = () => {
+      const height = element.getBoundingClientRect().height;
+      if (height > 0) setPreviewHeight(Math.round(height));
+    };
+
+    updatePreviewHeight();
+    const observer = new ResizeObserver(updatePreviewHeight);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [SSR]);
 
   // close camera when browser tab is minimized
   useEffect(() => {
@@ -310,11 +367,12 @@ const ObjectDetectionCamera = (props: {
   }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 w-full gap-6 items-start">
-      <div className='flex flex-col'>
+    <div className="w-full">
+      <div className="grid grid-cols-1 md:grid-cols-2 w-full gap-6 items-start">
+      <div ref={webcamContainerRef} className="flex w-full flex-col">
         <div
           id="webcam-container"
-          className="flex items-center justify-center webcam-container relative overflow-hidden rounded-2xl"
+          className="webcam-container relative flex w-full items-center justify-center overflow-hidden rounded-2xl"
         >
         <Webcam
           mirrored={facingMode === 'user'}
@@ -322,6 +380,7 @@ const ObjectDetectionCamera = (props: {
           ref={webcamRef}
           screenshotFormat="image/jpeg"
           imageSmoothing={true}
+          className="h-auto w-full rounded-2xl"
           videoConstraints={{
             facingMode: facingMode,
             // width: props.width,
@@ -340,8 +399,8 @@ const ObjectDetectionCamera = (props: {
         <canvas
           id="cv1"
           ref={videoCanvasRef}
+          className="absolute inset-0 h-full w-full rounded-2xl"
           style={{
-            position: 'absolute',
             zIndex: 10,
             backgroundColor: 'rgba(0,0,0,0)',
           }}
@@ -350,111 +409,60 @@ const ObjectDetectionCamera = (props: {
 
       <div className="flex flex-col items-center justify-center w-full mt-4 p-4">
         <div className="flex flex-row flex-wrap items-center justify-center gap-1">
-          <div className="flex items-center justify-center gap-1">
-            <button
-              onClick={async () => {
-                stopLiveDetection();
-                const startTime = Date.now();
-                await processImage();
-                setTotalTime(Date.now() - startTime);
-              }}
-              className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200"
-            >
-              Capture Photo
-            </button>
-            <button
-              onClick={() => {
-                runLiveDetection();
-              }}
-              className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200"
-            >
-              Live Detection
-            </button>
-          </div>
-          <div className="flex items-center justify-center gap-1">
-            <button
-              onClick={() => {
-                reset();
-                setFacingMode(facingMode === 'user' ? 'environment' : 'user');
-              }}
-              className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200"
-            >
-              Switch Camera
-            </button>
+          <button
+            onClick={async () => {
+              stopLiveDetection();
+              await processImage();
+            }}
+            className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200"
+          >
+            Capture Photo
+          </button>
+          <button
+            onClick={() => {
+              runLiveDetection();
+            }}
+            className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200"
+          >
+            Live Detection
+          </button>
+          <button
+            onClick={() => {
+              reset();
+              setFacingMode(facingMode === 'user' ? 'environment' : 'user');
+            }}
+            className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200"
+          >
+            Switch Camera
+          </button>
 
-            <button
-              onClick={reset}
-              className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200"
-            >
-              Reset
-            </button>
-          </div>
+          <button
+            onClick={reset}
+            className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200"
+          >
+            Reset
+          </button>
 
-          <div className="flex items-center justify-between w-3/4 p-5">
-            <div>Model: {props.modelName}</div>
-            <div>{'FPS: ' + (1000 / totalTime).toFixed(2)}</div>
-          </div>
-        </div> 
+          <button
+            onClick={props.onSolve}
+            disabled={props.isSolving || !props.onSolve}
+            className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {props.isSolving ? 'Solving...' : 'Solve Cube'}
+          </button>
+        </div>
+
+        {props.solveError && (
+          <p className="mt-2 max-w-md break-words text-center text-xs text-red-600">
+            {props.solveError}
+          </p>
+        )}
       </div>
       </div>
       {/* RIGHT COLUMN */}
-      <div className="flex flex-col p-5 w-full">
-        <p className="text-xs text-gray-600 mb-2">
-          Click Capture Photo or Live Detection.
-        </p>
-        <p className="text-xs text-gray-600 mb-2">
-          Click face buttom or keyboard with face letter to store it.
-        </p>
-          {' '}U = white, R = red, F = green, D = yellow, L = orange, B = blue.
-        
-        <div className="mt-2 flex flex-col gap-5 items-start">
-          {(['U','R','F','D','L','B'] as const).map((f) => (
-            <div key={f} className="flex items-center gap-2 w-full">
-            <button
-              onClick={() => storeFace(f)}
-
-              className={
-                "py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200 " +
-                (props.currentFace === f ? 'bg-blue-200' : '')
-              }
-            >
-              {f}
-            </button>
-
-            <div className="text-sm text-gray-800">
-              {props.scannedFaces && props.scannedFaces[f] && props.scannedFaces[f].length ? (
-                <span>{props.scannedFaces[f].join(', ')}</span>
-              ) : (
-                <span className="text-gray-400">empty</span>
-              )}
-            </div>
-            </div>
-          ))}
-        </div>
-        {scanStatus && (
-          <div className="mt-4 text-xs text-gray-600">{scanStatus}</div>
-        )}
-        <div className="mt-6 flex flex-col gap-6 items-center text-sm text-gray-900">
-          <button
-              onClick={props.onSolve}
-              disabled={props.isSolving}
-              className="py-3 px-6 text-sm border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-500 hover:bg-gray-200 disabled:opacity-50">
-            {props.isSolving ? 'Solving...' : 'Solve!'}
-          </button>
-        </div>
-        <div className="mt-6 flex flex-col gap-3 items-start text-sm text-gray-900 w-full">
-          <span className="w-full whitespace-pre-wrap break-all">
-            Kociemba String: {props.kociembaString || ''}
-          </span>
-          <span className="w-full whitespace-pre-wrap wrap-break-words">
-            Steps To Follow: {props.solution || ''}
-          </span>
-          {props.solveError && (
-            <span className="w-full text-red-600 wrap-break-words">
-              {props.solveError}
-            </span>
-          )}
-        </div>
+      <div className="flex flex-col w-full">
+        <CubePreview scanStatus={scanStatus} previewHeight={previewHeight} />
+      </div>
       </div>
     </div>
   );

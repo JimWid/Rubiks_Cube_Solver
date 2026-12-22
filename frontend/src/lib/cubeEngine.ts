@@ -4,6 +4,7 @@ import {
   FACE_MOVE,
   slotKey,
   type CubeMove,
+  type Face,
 } from './cubeModel';
 
 const STICKER_COLORS: Record<string, string> = {
@@ -20,6 +21,27 @@ const BODY_COLOR = '#0f172a';
 const CUBIE_SIZE = 0.95;
 const STICKER_SIZE = 0.82;
 const STICKER_OFFSET = 0.476;
+const DEFAULT_CAMERA_POSITION = new THREE.Vector3(4.3, 3.9, 5.9);
+const MIN_CAMERA_DISTANCE = 5.8;
+const MAX_CAMERA_DISTANCE = 10.5;
+
+const FACE_NORMALS: Record<Face, [number, number, number]> = {
+  U: [0, 1, 0],
+  R: [1, 0, 0],
+  F: [0, 0, 1],
+  D: [0, -1, 0],
+  L: [-1, 0, 0],
+  B: [0, 0, -1],
+};
+
+const FACE_UPS: Record<Face, [number, number, number]> = {
+  U: [0, 0, -1],
+  R: [0, 1, 0],
+  F: [0, 1, 0],
+  D: [0, 0, 1],
+  L: [0, 1, 0],
+  B: [0, 1, 0],
+};
 
 const DIRECTIONS: Array<{
   normal: [number, number, number];
@@ -68,13 +90,14 @@ export class CubeEngine {
   private frameId = 0;
   private animationToken = 0;
   private activeMove: ActiveMove | null = null;
+  private targetQuaternion: THREE.Quaternion | null = null;
   private disposed = false;
 
   constructor(container: HTMLElement) {
     this.scene = new THREE.Scene();
 
     this.camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
-    this.camera.position.set(4.3, 3.9, 5.9);
+    this.camera.position.copy(DEFAULT_CAMERA_POSITION);
     this.camera.lookAt(0, 0, 0);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -274,6 +297,7 @@ export class CubeEngine {
   }
 
   rotateBy(dx: number, dy: number) {
+    this.targetQuaternion = null;
     this.cubeGroup.rotation.y += dx * 0.008;
     this.cubeGroup.rotation.x = THREE.MathUtils.clamp(
       this.cubeGroup.rotation.x + dy * 0.008,
@@ -282,8 +306,55 @@ export class CubeEngine {
     );
   }
 
+  zoomBy(factor: number) {
+    const position = this.camera.position;
+    const distance = position.length();
+    const nextDistance = THREE.MathUtils.clamp(
+      distance * factor,
+      MIN_CAMERA_DISTANCE,
+      MAX_CAMERA_DISTANCE
+    );
+    position.setLength(nextDistance);
+    this.camera.lookAt(0, 0, 0);
+  }
+
+  focusFace(face: Face) {
+    const normal = new THREE.Vector3(...FACE_NORMALS[face]);
+    const localUp = new THREE.Vector3(...FACE_UPS[face]);
+    const localRight = new THREE.Vector3()
+      .crossVectors(localUp, normal)
+      .normalize();
+
+    const forwardTarget = this.camera.position.clone().normalize();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const rightTarget = new THREE.Vector3()
+      .crossVectors(worldUp, forwardTarget)
+      .normalize();
+    const upTarget = new THREE.Vector3()
+      .crossVectors(forwardTarget, rightTarget)
+      .normalize();
+
+    const localBasis = new THREE.Matrix4().makeBasis(
+      localRight,
+      localUp,
+      normal
+    );
+    const targetBasis = new THREE.Matrix4().makeBasis(
+      rightTarget,
+      upTarget,
+      forwardTarget
+    );
+    const rotation = targetBasis.multiply(localBasis.transpose());
+    this.targetQuaternion = new THREE.Quaternion().setFromRotationMatrix(
+      rotation
+    );
+  }
+
   resetView() {
+    this.targetQuaternion = null;
     this.cubeGroup.rotation.set(0, 0, 0);
+    this.camera.position.copy(DEFAULT_CAMERA_POSITION);
+    this.camera.lookAt(0, 0, 0);
   }
 
   resize(width: number, height: number) {
@@ -296,6 +367,15 @@ export class CubeEngine {
   private renderLoop = () => {
     if (this.disposed) return;
     this.frameId = requestAnimationFrame(this.renderLoop);
+
+    if (this.targetQuaternion) {
+      this.cubeGroup.quaternion.slerp(this.targetQuaternion, 0.14);
+      if (this.cubeGroup.quaternion.angleTo(this.targetQuaternion) < 0.002) {
+        this.cubeGroup.quaternion.copy(this.targetQuaternion);
+        this.targetQuaternion = null;
+      }
+    }
+
     this.renderer.render(this.scene, this.camera);
   };
 

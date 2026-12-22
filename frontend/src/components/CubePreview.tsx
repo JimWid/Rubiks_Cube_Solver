@@ -10,7 +10,10 @@ import {
 } from 'react';
 import { CubeEngine } from '../lib/cubeEngine';
 import {
-  COLOR_HEX,
+  registerCubePlaybackActions,
+  updateCubePlayback,
+} from '../lib/cubePlaybackStore';
+import {
   FACE_ORDER,
   buildStickerMap,
   getFaceFromColors,
@@ -18,14 +21,28 @@ import {
   parseSolution,
   type Face,
 } from '../lib/cubeModel';
-import { useCubePreviewState } from '../lib/cubePreviewStore';
+import { focusCubeFace, useCubePreviewState } from '../lib/cubePreviewStore';
 
-const controlButtonClass =
-  'py-2 px-3 text-xs border border-gray-300 rounded-lg shadow-xs bg-white font-semibold text-gray-900 transition-all duration-300 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40';
+const PLAYBACK_MOVE_DURATION_MS = 1200;
+const PLAYBACK_MOVE_GAP_MS = 400;
 
-export default function CubePreview() {
-  const { scannedFaces, currentFace, liveColors, isLiveDetecting, solution } =
-    useCubePreviewState();
+type CubePreviewProps = {
+  scanStatus?: string;
+  previewHeight?: number;
+};
+
+export default function CubePreview({
+  scanStatus = '',
+  previewHeight = 300,
+}: CubePreviewProps) {
+  const {
+    scannedFaces,
+    currentFace,
+    focusRequest,
+    liveColors,
+    isLiveDetecting,
+    solution,
+  } = useCubePreviewState();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<CubeEngine | null>(null);
@@ -115,7 +132,13 @@ export default function CubePreview() {
     const initial = latestDisplayRef.current;
     engine.setStickerMap(initial.map);
     lastAppliedSignatureRef.current = initial.signature;
-    engine.resize(container.clientWidth || 480, container.clientHeight || 360);
+    engine.resize(container.clientWidth || 480, container.clientHeight || 300);
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      engine.zoomBy(Math.exp(event.deltaY * 0.001));
+    };
+    container.addEventListener('wheel', handleWheel, { passive: false });
 
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -125,11 +148,18 @@ export default function CubePreview() {
     observer.observe(container);
 
     return () => {
+      container.removeEventListener('wheel', handleWheel);
       observer.disconnect();
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
+
+  // Rotate the cube to show the face selected by a face chip or keyboard shortcut.
+  useEffect(() => {
+    if (!focusRequest) return;
+    engineRef.current?.focusFace(focusRequest.face);
+  }, [focusRequest]);
 
   // Any new scan or new solution restarts playback from the scanned state.
   useEffect(() => {
@@ -197,7 +227,7 @@ export default function CubePreview() {
 
     const generation = generationRef.current;
     setIsBusy(true);
-    await engine.applyMove(move, true);
+    await engine.applyMove(move, true, PLAYBACK_MOVE_DURATION_MS);
     if (generation !== generationRef.current) return;
 
     stepRef.current = step + 1;
@@ -251,7 +281,11 @@ export default function CubePreview() {
     ) {
       const move = movesRef.current[stepRef.current];
       setIsBusy(true);
-      await engineRef.current?.applyMove(move, true, 240);
+      await engineRef.current?.applyMove(
+        move,
+        true,
+        PLAYBACK_MOVE_DURATION_MS
+      );
       if (generation !== generationRef.current || !engineRef.current) break;
 
       stepRef.current += 1;
@@ -263,7 +297,9 @@ export default function CubePreview() {
         break;
       }
 
-      await new Promise<void>((resolve) => setTimeout(resolve, 110));
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, PLAYBACK_MOVE_GAP_MS)
+      );
     }
 
     if (generation === generationRef.current) {
@@ -313,228 +349,140 @@ export default function CubePreview() {
   }).length;
 
   const cubeSolved = useMemo(() => isCubeSolved(scannedFaces), [scannedFaces]);
-  const showLiveGrid =
-    isLiveDetecting && Array.isArray(liveColors) && liveColors.length === 9;
+
+  useEffect(() => {
+    updateCubePlayback({ moves, currentStep, isPlaying, isBusy, cubeSolved });
+  }, [moves, currentStep, isPlaying, isBusy, cubeSolved]);
+
+  useEffect(() => {
+    registerCubePlaybackActions({
+      reset: handleReset,
+      back: handleStepBack,
+      togglePlay: handlePlayPause,
+      forward: handleStepForward,
+      jump: handleJump,
+    });
+    return () => registerCubePlaybackActions(null);
+  }, [
+    handleReset,
+    handleStepBack,
+    handlePlayPause,
+    handleStepForward,
+    handleJump,
+  ]);
 
   return (
-    <section className="mt-10 mb-16 w-full max-w-6xl px-6">
-      <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex flex-col gap-1">
-          <h2 className="text-lg font-bold text-gray-900">
-            3D Cube Preview &amp; Solve Playback
-          </h2>
-          <p className="text-xs text-gray-600">
-            Drag the cube to rotate it. Unscanned stickers stay white; live
-            detection previews the face currently in front of the camera, and
-            stored faces fill the cube in real time.
-          </p>
+    <div
+      className="flex w-full flex-col overflow-hidden rounded-xl bg-white"
+      style={{ height: previewHeight }}
+    >
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={containerRef}
+          className="h-full w-full cursor-grab touch-none select-none active:cursor-grabbing"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onLostPointerCapture={handlePointerUp}
+        />
+        <div className="pointer-events-none absolute left-3 top-3 rounded-full bg-black/5 px-3 py-1 text-[11px] text-gray-500">
+          Drag to rotate
         </div>
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(280px,380px)]">
-          <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-gray-200 bg-white">
-            <div
-              ref={containerRef}
-              className="h-full w-full cursor-grab touch-none select-none active:cursor-grabbing"
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
-              onLostPointerCapture={handlePointerUp}
-            />
-            <div className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-black/5 px-3 py-1 text-[11px] text-gray-500">
-              Drag to rotate
-            </div>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.resetView()}
-              className="absolute right-3 top-3 rounded-lg border border-gray-200 bg-white/90 px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-100"
-            >
-              Reset view
-            </button>
-          </div>
-
-          <div className="flex flex-col gap-4">
-            <div className="rounded-xl border border-gray-200 p-4">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-gray-900">
-                  Live detection
-                </h3>
-                {isLiveDetecting && (
-                  <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-700">
-                    LIVE
-                  </span>
-                )}
-              </div>
-
-              {showLiveGrid && liveColors ? (
-                <>
-                  <p className="mb-2 text-xs text-gray-600">
-                    {showLivePreview && liveFace
-                      ? `Face ${liveFace} is being previewed on the 3D cube.`
-                      : solution
-                        ? 'Live preview is hidden while solve playback is loaded.'
-                        : 'Waiting to identify the face from its center sticker.'}
-                  </p>
-                  <div className="mx-auto grid w-32 grid-cols-3 gap-1 rounded-lg bg-slate-900 p-1">
-                    {liveColors.map((color, index) => (
-                      <div
-                        key={index}
-                        className="aspect-square rounded-[3px] border border-black/10"
-                        style={{
-                          backgroundColor:
-                            color === 'unknown'
-                              ? '#e5e7eb'
-                              : COLOR_HEX[color] ?? '#e5e7eb',
-                        }}
-                      />
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="text-xs text-gray-500">
-                  {isLiveDetecting
-                    ? 'Waiting for the cube to be detected...'
-                    : 'Start Live Detection to preview the face in real time.'}
-                </p>
-              )}
-
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-gray-600">
-                <span className="mr-1">Scanned: {scannedCount}/6</span>
-                {FACE_ORDER.map((face: Face) => {
-                  const isScanned = (() => {
-                    const colors = scannedFaces[face];
-                    return (
-                      Array.isArray(colors) &&
-                      colors.length === 9 &&
-                      colors.every(
-                        (color) => color && color !== 'unknown'
-                      )
-                    );
-                  })();
-
-                  const isCurrent =
-                    (showLivePreview && liveFace ? liveFace : currentFace) === face;
-                  return (
-                    <span
-                      key={face}
-                      className={
-                        'inline-flex h-6 w-6 items-center justify-center rounded-md border text-[11px] font-bold ' +
-                        (isScanned
-                          ? 'border-gray-300 bg-gray-900 text-white'
-                          : 'border-dashed border-gray-300 bg-white text-gray-400') +
-                        (isCurrent ? ' ring-2 ring-blue-400 ring-offset-1' : '')
-                      }
-                    >
-                      {face}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-gray-200 p-4">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-gray-900">
-                  Solve playback
-                </h3>
-                {moves.length > 0 && (
-                  <span className="text-xs text-gray-500">
-                    Step {currentStep} / {moves.length}
-                  </span>
-                )}
-              </div>
-
-              {moves.length > 0 ? (
-                <>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleReset}
-                      disabled={isBusy || isPlaying || currentStep === 0}
-                      className={controlButtonClass}
-                    >
-                      Reset
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleStepBack}
-                      disabled={isBusy || isPlaying || currentStep === 0}
-                      className={controlButtonClass}
-                    >
-                      Back
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handlePlayPause}
-                      disabled={isBusy && !isPlaying}
-                      className={controlButtonClass}
-                    >
-                      {isPlaying ? 'Pause' : 'Play'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleStepForward}
-                      disabled={isBusy || isPlaying || currentStep >= moves.length}
-                      className={controlButtonClass}
-                    >
-                      Forward
-                    </button>
-                  </div>
-
-                  <div className="mt-3 space-y-1 text-xs text-gray-700">
-                    <div>
-                      Current move:{' '}
-                      <span className="font-semibold text-gray-900">
-                        {currentStep > 0 ? moves[currentStep - 1].raw : '—'}
-                      </span>
-                    </div>
-                    <div>
-                      Next move:{' '}
-                      <span className="font-semibold text-gray-900">
-                        {currentStep < moves.length
-                          ? moves[currentStep].raw
-                          : 'Solved!'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {moves.map((move, index) => {
-                      const applied = index < currentStep;
-                      const isNext = index === currentStep;
-                      return (
-                        <button
-                          key={`${move.raw}-${index}`}
-                          type="button"
-                          onClick={() => handleJump(index + 1)}
-                          disabled={isBusy || isPlaying}
-                          title={`Jump to after ${move.raw}`}
-                          className={
-                            'rounded-md border px-2 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ' +
-                            (applied
-                              ? 'border-blue-600 bg-blue-600 text-white'
-                              : isNext
-                                ? 'border-blue-300 bg-blue-50 text-blue-700'
-                                : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-100')
-                          }
-                        >
-                          {move.raw}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              ) : (
-                <p className="text-xs text-gray-500">
-                  {cubeSolved
-                    ? 'No moves needed — the cube is already solved.'
-                    : 'Solve the cube to load the move-by-move playback.'}
-                </p>
-              )}
-            </div>
-          </div>
+        <div className="absolute right-3 top-3 z-20 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => engineRef.current?.resetView()}
+            className="rounded-lg border border-gray-200 bg-white/90 px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-100"
+          >
+            Reset view
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in"
+            onClick={() => engineRef.current?.zoomBy(0.85)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white/90 text-base font-semibold text-gray-700 transition-colors hover:bg-gray-100"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out"
+            onClick={() => engineRef.current?.zoomBy(1.18)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white/90 text-base font-semibold text-gray-700 transition-colors hover:bg-gray-100"
+          >
+            −
+          </button>
         </div>
       </div>
-    </section>
+
+      <div className="max-h-[50%] shrink-0 overflow-y-auto border-t border-gray-200 bg-white p-3">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-gray-900">
+            Live detection
+          </h3>
+          {isLiveDetecting && (
+            <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-700">
+              LIVE
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs text-gray-600">
+          {showLivePreview && liveFace
+            ? `Face ${liveFace} is being previewed on the 3D cube.`
+            : solution
+              ? 'Live preview is hidden while solve playback is loaded.'
+              : isLiveDetecting
+                ? Array.isArray(liveColors) && liveColors.length === 9
+                  ? 'Waiting to identify the face from its center sticker.'
+                  : 'Waiting for the cube to be detected...'
+                : 'Start Live Detection to preview the face in real time.'}
+        </p>
+
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-gray-600">
+          <span className="mr-1">Scanned: {scannedCount}/6</span>
+          {FACE_ORDER.map((face: Face) => {
+            const colors = scannedFaces[face];
+            const isScanned =
+              Array.isArray(colors) &&
+              colors.length === 9 &&
+              colors.every((color) => color && color !== 'unknown');
+            const isCurrent =
+              (showLivePreview && liveFace ? liveFace : currentFace) === face;
+
+            return (
+              <button
+                type="button"
+                key={face}
+                onClick={() => focusCubeFace(face)}
+                title={`Rotate cube to show the ${face} face`}
+                className={
+                  'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border text-[11px] font-bold transition-transform hover:scale-110 ' +
+                  (isScanned
+                    ? 'border-gray-300 bg-gray-900 text-white'
+                    : 'border-dashed border-gray-300 bg-white text-gray-400') +
+                  (isCurrent ? ' ring-2 ring-blue-400 ring-offset-1' : '')
+                }
+              >
+                {face}
+              </button>
+            );
+          })}
+        </div>
+
+        {scanStatus && (
+          <p className="mt-1.5 break-words text-[11px] text-gray-600">
+            {scanStatus}
+          </p>
+        )}
+
+        <p className="mt-1.5 text-[11px] text-gray-500">
+          Press U, R, F, D, L, or B to store the face currently being detected.
+        </p>
+      </div>
+    </div>
   );
 }

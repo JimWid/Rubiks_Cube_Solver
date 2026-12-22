@@ -14,7 +14,8 @@ import {
   KOCIEMBA_FACE_ORDER,
 } from '../lib/colors';
 import { postSolve } from '../lib/api';
-import { updateCubePreview } from '../lib/cubePreviewStore';
+import { FACE_COLORS } from '../lib/cubeModel';
+import { focusCubeFace, updateCubePreview } from '../lib/cubePreviewStore';
 
 const RES_TO_MODEL: [number[], string][] = [
   [[256, 256], 'yolo11n.onnx']];
@@ -42,8 +43,13 @@ const Yolo = (props: any) => {
   const [isSolving, setIsSolving] = useState<boolean>(false);
 
   useEffect(() => {
-    updateCubePreview({ scannedFaces, currentFace, solution });
-  }, [scannedFaces, currentFace, solution]);
+    updateCubePreview({ scannedFaces, solution });
+  }, [scannedFaces, solution]);
+
+  const handleFaceFocus = (face: 'U' | 'R' | 'F' | 'D' | 'L' | 'B') => {
+    setCurrentFace(face);
+    focusCubeFace(face);
+  };
 
   useEffect(() => {
     const getSession = async () => {
@@ -233,7 +239,9 @@ const Yolo = (props: any) => {
   };
 
   const onFaceScanned = (face: 'U'|'R'|'F'|'D'|'L'|'B', colors: string[]) => {
-    const next = { ...scannedFacesRef.current, [face]: colors };
+    const normalizedColors = colors.slice();
+    normalizedColors[4] = FACE_COLORS[face];
+    const next = { ...scannedFacesRef.current, [face]: normalizedColors };
     scannedFacesRef.current = next;
     setScannedFaces(next);
     setSolution('');
@@ -301,7 +309,7 @@ const Yolo = (props: any) => {
         changeCurrentModelResolution={changeModelResolution}
         currentModelResolution={modelResolution}
         currentFace={currentFace}
-        setCurrentFace={setCurrentFace}
+        setCurrentFace={handleFaceFocus}
         onClearScans={clearScans}
         onFaceScanned={onFaceScanned}
         scannedFaces={scannedFaces}

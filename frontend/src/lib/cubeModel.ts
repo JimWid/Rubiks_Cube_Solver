@@ -72,10 +72,15 @@ export function buildStickerMap(
   const map = new Map<string, string>();
 
   for (const face of FACE_ORDER) {
+    // Center stickers never change color, so always pre-fill them for each face.
+    const centerSlot = faceletSlot(face, 4);
+    map.set(slotKey(centerSlot.position, centerSlot.normal), FACE_COLORS[face]);
+
     const colors = overrides?.[face] ?? scannedFaces[face];
     if (!Array.isArray(colors) || colors.length !== 9) continue;
 
     colors.forEach((color, index) => {
+      if (index === 4) return;
       if (!color || color === 'unknown') return;
       const slot = faceletSlot(face, index);
       map.set(slotKey(slot.position, slot.normal), color);
